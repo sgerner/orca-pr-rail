@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "id": "pr-rail",
+  "name": "PR Rail",
+  "version": "0.1.0",
+  "description": "Open pull requests and issues for your GitHub account, grouped by repository.",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "pr-rail",
+        "title": "PR Rail",
+        "icon": {
+          "path": "M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M13 6h3a2 2 0 0 1 2 2v7 M6 9v12",
+          "mode": "stroke"
+        },
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
