@@ -448,14 +448,10 @@ export default function Panel() {
       ) : null}
 
       {data ? (
-        <Row gap="xs">
-          <Box grow>
-            <Input label="Filter" labelHidden type="search" placeholder="Filter repos, titles, #123" value={read(filter)} onChange={(v) => set(filter, v)} />
-          </Box>
-          <Box width="45%">
-            <Select label="Show" labelHidden value={read(scope)} options={SCOPES} onChange={changeScope} />
-          </Box>
-        </Row>
+        <Stack gap="xs">
+          <Select label="Show" labelHidden value={read(scope)} options={SCOPES} onChange={changeScope} />
+          <Input label="Filter" labelHidden type="search" placeholder="Filter repos, titles or #number" value={read(filter)} onChange={(v) => set(filter, v)} />
+        </Stack>
       ) : null}
 
       {data && !visible.length ? (
