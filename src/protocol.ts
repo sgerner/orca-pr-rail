@@ -39,5 +39,7 @@ declare module 'orca' {
     'github.cached': { input: { scope: Scope }; output: Snapshot | null }
     /** Fetches fresh data from GitHub through the `gh` CLI. */
     'github.fetch': { input: { scope: Scope }; output: Snapshot }
+    /** Recomputes the status bar counts after the hidden repo list changes. */
+    'counts.refresh': { output: null }
   }
 }

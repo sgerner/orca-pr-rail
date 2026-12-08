@@ -26,6 +26,10 @@ export default defineCheck({
     requests: { 'github.cached': sample, 'github.fetch': sample },
     persisted: { plugin: { expanded: ['acme/rocket'] } }
   },
+  hidden: {
+    requests: { 'github.cached': sample, 'github.fetch': sample },
+    storage: { hidden: ['acme/rocket'] }
+  },
   error: {
     requests: {
       'github.cached': null,

@@ -112,6 +112,8 @@ const REFRESH_MS = 5 * 60 * 1000
 
 /** Mirrors the latest snapshot into the status bar item at the bottom of Orca's window. */
 async function showCounts(orca: OrcaWorkerApi, snap: Snapshot): Promise<void> {
+  const hidden = ((await orca.storage.get('hidden')) as string[] | undefined) ?? []
+  snap = { ...snap, repos: snap.repos.filter((r) => !hidden.includes(r.name)) }
   const prs = snap.repos.reduce((n, r) => n + r.prs.length, 0)
   const issues = snap.repos.reduce((n, r) => n + r.issues.length, 0)
   const attention = snap.repos.reduce(
@@ -147,6 +149,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   // which remembers PR Rail as its tab once it has been used.
   orca.commands.register('prRail.show', async () => {
     await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
+  })
+
+  orca.panels.handle('counts.refresh', async () => {
+    const snap = (await orca.storage.get('snapshot:involves')) as unknown as Snapshot | undefined
+    if (snap) await showCounts(orca, snap)
+    return null
   })
 
   orca.panels.handle('github.cached', async ({ scope }) => {

@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   Callout,
+  Collapsible,
   EmptyState,
   Grid,
   Heading,
@@ -35,6 +36,8 @@ const SCOPES: { value: Scope; label: string }[] = [
 
 const scope = atom<Scope>('scope', 'involves', { persist: 'plugin' })
 const expanded = atom<string[]>('expanded', [], { persist: 'plugin' })
+/** Repos the person chose to hide; in storage so the worker's status bar counts skip them too. */
+const hidden = atom<string[]>('hidden', [], { persist: 'storage' })
 const snapshot = atom<Snapshot | null>(null)
 const loading = atom(false)
 const error = atom<string | null>(null)
@@ -68,6 +71,12 @@ function changeScope(value: string): void {
 
 function toggle(name: string): void {
   update(expanded, (list) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]))
+}
+
+function setHidden(name: string, hide: boolean): void {
+  update(hidden, (list) => (hide ? [...list.filter((n) => n !== name), name] : list.filter((n) => n !== name)))
+  // Let the persisted write land before the worker reads it.
+  setTimeout(() => void plugin.request('counts.refresh'), 500)
 }
 
 export function setup(): void {
@@ -173,7 +182,10 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
         <Box paddingX="sm" paddingY="sm" gap="md">
           <ItemList label="Pull requests" items={repo.prs} />
           <ItemList label="Issues" items={repo.issues} />
-          <Row justify="end">
+          <Row justify="between">
+            <Button size="sm" variant="ghost" icon="remove" tooltip="Hide this repo here and in the status bar" onPress={() => setHidden(repo.name, true)}>
+              Hide repo
+            </Button>
             <Button size="sm" variant="ghost" icon="open-external" onPress={() => shell.openExternal(repo.url)}>
               Open on GitHub
             </Button>
@@ -193,10 +205,13 @@ export default function Panel() {
   const q = read(filter).trim()
   const open = read(expanded)
 
-  const repos = data ? data.repos.map((r) => matches(r, q)).filter((r): r is Repo => r !== null) : []
-  const prCount = data ? data.repos.reduce((n, r) => n + r.prs.length, 0) : 0
-  const issueCount = data ? data.repos.reduce((n, r) => n + r.issues.length, 0) : 0
-  const attention = data ? data.repos.reduce((n, r) => n + r.prs.filter(needsAttention).length, 0) : 0
+  const hiddenNames = read(hidden)
+  const visible = data ? { ...data, repos: data.repos.filter((r) => !hiddenNames.includes(r.name)) } : null
+  const hiddenRepos = data ? data.repos.filter((r) => hiddenNames.includes(r.name)) : []
+  const repos = visible ? visible.repos.map((r) => matches(r, q)).filter((r): r is Repo => r !== null) : []
+  const prCount = visible ? visible.repos.reduce((n, r) => n + r.prs.length, 0) : 0
+  const issueCount = visible ? visible.repos.reduce((n, r) => n + r.issues.length, 0) : 0
+  const attention = visible ? visible.repos.reduce((n, r) => n + r.prs.filter(needsAttention).length, 0) : 0
 
   return (
     <Stack gap="md">
@@ -249,20 +264,20 @@ export default function Panel() {
         <Grid minItemWidth="xs" gap="sm">
           <Stat value={prCount} label="Pull requests" />
           <Stat value={issueCount} label="Issues" />
-          <Stat value={data.repos.length} label="Repos" />
+          <Stat value={visible!.repos.length} label="Repos" />
           <Stat value={attention} label="Need attention" tone="danger" />
         </Grid>
       ) : null}
 
-      {data && data.repos.length ? (
+      {visible && visible.repos.length ? (
         <Input label="Filter" labelHidden type="search" placeholder="Filter repos, titles or #number" value={read(filter)} onChange={(v) => set(filter, v)} />
       ) : null}
 
-      {data && !data.repos.length ? (
+      {visible && !visible.repos.length ? (
         <EmptyState icon="check" title="All clear" description="Nothing open matches this view." />
       ) : null}
 
-      {data && data.repos.length && !repos.length ? (
+      {visible && visible.repos.length && !repos.length ? (
         <EmptyState icon="search" title="No matches" description={`Nothing matches “${q}”.`}>
           <Button variant="ghost" onPress={() => set(filter, '')}>
             Clear filter
@@ -275,6 +290,22 @@ export default function Panel() {
           <RepoCard key={repo.name} repo={repo} open={q !== '' || open.includes(repo.name)} />
         ))}
       </Stack>
+
+      {hiddenRepos.length ? (
+        <Collapsible title={`Hidden repos · ${hiddenRepos.length}`} description="Not counted in totals or the status bar">
+          <List label="Hidden repos">
+            {hiddenRepos.map((repo) => (
+              <ListItem
+                key={repo.name}
+                icon="add"
+                title={repo.name}
+                description={`${plural(repo.prs.length, 'PR')} · ${plural(repo.issues.length, 'issue')} · click to show again`}
+                onPress={() => setHidden(repo.name, false)}
+              />
+            ))}
+          </List>
+        </Collapsible>
+      ) : null}
 
       {data?.truncated ? (
         <Text size="xs" muted>

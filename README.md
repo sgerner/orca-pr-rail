@@ -6,6 +6,7 @@ An [Orca](https://github.com/stablyai/orca) plugin that adds a **PR Rail** icon 
 - **At a glance:** totals for pull requests, issues, repos, and PRs that need attention (failing checks or changes requested).
 - **Per repo:** each row shows its PR and issue counts. Click a row to expand it and see each item's review state, CI status, labels, and last update. Click an item to open it on GitHub.
 - **Views:** everything involving you, created by you, assigned to you, or awaiting your review.
+- **Hide repos** you no longer care about: expand a repo and press **Hide repo**. Hidden repos drop out of the totals and the status bar, and a "Hidden repos" section at the bottom lets you show them again.
 - **Filter** by repo name, title, or `#number`.
 
 Built with Orca's native components, so it follows your theme in light and dark.
