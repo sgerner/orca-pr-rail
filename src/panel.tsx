@@ -424,6 +424,14 @@ export default function Panel() {
       ) : null}
 
       {data ? (
+        <Grid columns={3} gap="sm">
+          <Stat value={prCount} label="PRs" />
+          <Stat value={issueCount} label="Issues" />
+          <Stat value={visible.length} label="Repos" />
+        </Grid>
+      ) : null}
+
+      {data ? (
         needs.length ? (
           <Box border="warning" radius="md" padding="sm" gap="sm">
             <Row justify="between">
@@ -437,14 +445,6 @@ export default function Panel() {
         ) : (
           <Callout tone="success" icon="check" title="Nothing needs you right now" />
         )
-      ) : null}
-
-      {data ? (
-        <Grid columns={3} gap="sm">
-          <Stat value={prCount} label="PRs" />
-          <Stat value={issueCount} label="Issues" />
-          <Stat value={visible.length} label="Repos" />
-        </Grid>
       ) : null}
 
       {data ? (

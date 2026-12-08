@@ -4,7 +4,7 @@ An [Orca](https://github.com/stablyai/orca) plugin that adds a **PR Rail** icon 
 
 Each layer shows a little more, only when you want it:
 
-1. **Status bar:** `3 need you` when something is waiting on you, otherwise `37 PRs · 4 issues`. Hover for the list; click to open the sidebar.
+1. **Status bar:** `37 PRs · 4 issues`, plus `· 3 need you` when something is waiting on you. Hover for the list; click to open the sidebar.
 2. **Needs you:** at the top of the panel, the PRs that need action: review requested, checks failing, changes requested, merge conflict, or ready to merge.
 3. **Repos:** every repo with its PR and issue counts. Click one to see its items. Items untouched for 30 days are marked Stale.
 4. **Item details:** click an item for its size, branch, failing checks, reviews and description, plus actions:

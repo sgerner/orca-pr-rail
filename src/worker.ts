@@ -248,7 +248,7 @@ async function showCounts(orca: OrcaWorkerApi, snap: Snapshot): Promise<void> {
   const lines = needs.slice(0, 6).map((n) => `• ${n.reason}: ${n.item.repo.split('/')[1]}#${n.item.number}`)
   await orca.host.call('statusBar.update', {
     id: 'counts',
-    text: needs.length ? `${needs.length} need${needs.length === 1 ? 's' : ''} you` : `${prs} PRs · ${issues} issues`,
+    text: `${prs} PRs · ${issues} issues${needs.length ? ` · ${needs.length} need${needs.length === 1 ? 's' : ''} you` : ''}`,
     tone: needs.length ? 'warning' : 'neutral',
     tooltip: [`PR Rail: ${prs} PRs · ${issues} issues`, ...lines, 'Click to open.'].join('\n')
   })
