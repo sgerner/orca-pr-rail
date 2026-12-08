@@ -1,4 +1,5 @@
 // PR Rail: open pull requests and issues for the signed-in GitHub account, grouped by repo.
+// Layers, each optional: what needs you → repos → an item's details and actions → settings.
 import {
   atom,
   Badge,
@@ -11,8 +12,10 @@ import {
   Heading,
   IconButton,
   Input,
+  KeyValue,
   List,
   ListItem,
+  Markdown,
   plugin,
   read,
   RelativeTime,
@@ -22,10 +25,12 @@ import {
   shell,
   Skeleton,
   Stack,
+  Switch,
   Text,
   update
 } from 'orca'
-import type { Item, Repo, Scope, Snapshot } from './protocol'
+import { needReason, needsYou, STALE_MS } from './protocol'
+import type { Agent, Detail, Item, Links, Repo, Scope, Snapshot } from './protocol'
 
 const SCOPES: { value: Scope; label: string }[] = [
   { value: 'involves', label: 'Everything involving me' },
@@ -34,14 +39,28 @@ const SCOPES: { value: Scope; label: string }[] = [
   { value: 'review-requested', label: 'Awaiting my review' }
 ]
 
+const AGENTS: { value: Agent; label: string }[] = [
+  { value: 'claude', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' }
+]
+
 const scope = atom<Scope>('scope', 'involves', { persist: 'plugin' })
 const expanded = atom<string[]>('expanded', [], { persist: 'plugin' })
-/** Repos the person chose to hide; in storage so the worker's status bar counts skip them too. */
+// In storage so the worker sees them too (status bar, notifications, new workspaces).
 const hidden = atom<string[]>('hidden', [], { persist: 'storage' })
+const agent = atom<Agent>('agent', 'claude', { persist: 'storage' })
+const notify = atom<boolean>('notify', true, { persist: 'storage' })
+
 const snapshot = atom<Snapshot | null>(null)
+const links = atom<Links>({ projects: {}, workspaces: {} })
 const loading = atom(false)
 const error = atom<string | null>(null)
 const filter = atom('filter', '')
+/** The one item whose details are open. */
+const selected = atom<string | null>('selected', null)
+const details = atom<Record<string, Detail | { error: string }>>({})
+const starting = atom<string | null>(null)
+const startError = atom<{ url: string; message: string } | null>(null)
 
 async function refresh(): Promise<void> {
   const current = read(scope)
@@ -50,16 +69,25 @@ async function refresh(): Promise<void> {
   try {
     const next = await plugin.request('github.fetch', { scope: current })
     if (read(scope) === current) set(snapshot, next)
+    set(details, {})
   } catch (e) {
     set(error, e instanceof Error ? e.message : String(e))
   } finally {
     set(loading, false)
   }
+  void loadLinks()
+}
+
+async function loadLinks(): Promise<void> {
+  try {
+    set(links, await plugin.request('orca.links'))
+  } catch {
+    // Without links the panel still works; it just can't start or find workspaces.
+  }
 }
 
 async function load(): Promise<void> {
-  const cached = await plugin.request('github.cached', { scope: read(scope) })
-  set(snapshot, cached)
+  set(snapshot, await plugin.request('github.cached', { scope: read(scope) }))
   await refresh()
 }
 
@@ -69,8 +97,33 @@ function changeScope(value: string): void {
   void load()
 }
 
-function toggle(name: string): void {
+function toggleRepo(name: string): void {
   update(expanded, (list) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]))
+}
+
+async function toggleItem(item: Item): Promise<void> {
+  if (read(selected) === item.url) return set(selected, null)
+  set(selected, item.url)
+  if (read(details)[item.url]) return
+  try {
+    const detail = await plugin.request('github.detail', { url: item.url })
+    update(details, (d) => ({ ...d, [item.url]: detail }))
+  } catch (e) {
+    update(details, (d) => ({ ...d, [item.url]: { error: e instanceof Error ? e.message : String(e) } }))
+  }
+}
+
+async function startWork(item: Item): Promise<void> {
+  set(starting, item.url)
+  set(startError, null)
+  try {
+    await plugin.request('work.start', { item })
+    void loadLinks()
+  } catch (e) {
+    set(startError, { url: item.url, message: e instanceof Error ? e.message : String(e) })
+  } finally {
+    set(starting, null)
+  }
 }
 
 function setHidden(name: string, hide: boolean): void {
@@ -86,10 +139,8 @@ export function setup(): void {
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-
-function needsAttention(item: Item): boolean {
-  return item.checks === 'failure' || item.review === 'changes'
-}
+const shortRepo = (name: string) => name.split('/')[1] ?? name
+const isStale = (item: Item) => Date.now() - item.updatedAt > STALE_MS
 
 function matches(repo: Repo, q: string): Repo | null {
   if (!q) return repo
@@ -101,66 +152,133 @@ function matches(repo: Repo, q: string): Repo | null {
   return prs.length || issues.length ? { ...repo, prs, issues } : null
 }
 
-// ── Pieces ───────────────────────────────────────────────────────────────
-
-function Stat(props: { value: number; label: string; tone?: 'danger' | 'warning' }) {
-  return (
-    <Box border radius="md" padding="sm" gap="xs" background={props.tone && props.value ? props.tone : 'card'}>
-      <Heading level={2}>{String(props.value)}</Heading>
-      <Text size="xs" muted>
-        {props.label}
-      </Text>
-    </Box>
-  )
+function reasonTone(reason: string): 'success' | 'danger' | 'warning' | 'accent' {
+  if (reason === 'Ready to merge') return 'success'
+  if (reason === 'Review requested') return 'accent'
+  if (reason === 'Merge conflict') return 'warning'
+  return 'danger'
 }
 
-function ItemStatus(props: { item: Item }) {
-  const { item } = props
+// ── Items ────────────────────────────────────────────────────────────────
+
+function ItemStatus(props: { item: Item; reason: string | null }) {
+  const { item, reason } = props
   return (
     <Row gap="xs" wrap>
+      {reason ? <Badge tone={reasonTone(reason)}>{reason}</Badge> : null}
       {item.draft ? <Badge>Draft</Badge> : null}
-      {item.review === 'approved' ? <Badge tone="success">Approved</Badge> : null}
-      {item.review === 'changes' ? <Badge tone="danger">Changes requested</Badge> : null}
-      {item.review === 'required' && !item.draft ? <Badge tone="warning">Needs review</Badge> : null}
-      {item.checks === 'success' ? <Badge tone="success">Checks pass</Badge> : null}
-      {item.checks === 'failure' ? <Badge tone="danger">Checks fail</Badge> : null}
+      {item.review === 'approved' && reason !== 'Ready to merge' ? <Badge tone="success">Approved</Badge> : null}
       {item.checks === 'pending' ? <Badge tone="warning">Checks running</Badge> : null}
-      {item.labels.slice(0, 2).map((label) => (
-        <Badge key={label}>{label}</Badge>
-      ))}
+      {isStale(item) ? <Badge>Stale</Badge> : null}
       <RelativeTime at={item.updatedAt} muted />
     </Row>
   )
 }
 
-function ItemList(props: { label: string; items: Item[] }) {
+function ItemDetail(props: { item: Item }) {
+  const { item } = props
+  const detail = read(details)[item.url]
+  const l = read(links)
+  const workspaceId = item.branch ? l.workspaces[`${item.repo.toLowerCase()}#${item.branch}`] : undefined
+  const canStart = Boolean(l.projects[item.repo.toLowerCase()])
+  const busy = read(starting) === item.url
+  const failed = read(startError)
+  const agentName = AGENTS.find((a) => a.value === read(agent))?.label ?? 'agent'
+
+  const facts: { label: string; value: string; tone?: 'danger' | 'success' }[] = []
+  if (detail && !('error' in detail)) {
+    if (detail.additions !== undefined)
+      facts.push({ label: 'Size', value: `+${detail.additions} −${detail.deletions} · ${plural(detail.files ?? 0, 'file')}` })
+    if (item.branch) facts.push({ label: 'Branch', value: detail.base ? `${item.branch} → ${detail.base}` : item.branch })
+    if (detail.failedChecks.length)
+      facts.push({ label: 'Failing', value: detail.failedChecks.slice(0, 5).join(', '), tone: 'danger' })
+    if (detail.reviews.length)
+      facts.push({
+        label: 'Reviews',
+        value: detail.reviews.map((r) => `${r.who} (${r.state.toLowerCase().replace('_', ' ')})`).join(', ')
+      })
+    if (detail.assignees.length) facts.push({ label: 'Assigned', value: detail.assignees.join(', ') })
+    if (item.labels.length) facts.push({ label: 'Labels', value: item.labels.join(', ') })
+  }
+
+  return (
+    <Box paddingX="sm" paddingY="sm" gap="sm" background="muted" radius="sm">
+      {!detail ? <Skeleton shape="text" lines={3} label="Loading details" /> : null}
+      {detail && 'error' in detail ? <Text size="xs" tone="danger">{detail.error}</Text> : null}
+      {facts.length ? <KeyValue items={facts} /> : null}
+      {detail && !('error' in detail) && detail.body ? (
+        <Collapsible title="Description">
+          <Markdown content={detail.body} />
+        </Collapsible>
+      ) : null}
+      {failed?.url === item.url ? <Text size="xs" tone="danger">{failed.message}</Text> : null}
+      <Row gap="xs" wrap>
+        <Button size="sm" variant="outline" icon="open-external" onPress={() => shell.openExternal(item.url)}>
+          Open
+        </Button>
+        {workspaceId ? (
+          <Button size="sm" icon="folder" onPress={() => plugin.request('workspace.show', { workspaceId })}>
+            Go to workspace
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            icon="agent"
+            disabled={!canStart || busy}
+            tooltip={canStart ? `New worktree with ${agentName} on this ${item.kind === 'pr' ? 'PR' : 'issue'}` : 'Add this repo to Orca to use this'}
+            onPress={() => startWork(item)}
+          >
+            {busy ? 'Starting…' : 'Work on this'}
+          </Button>
+        )}
+      </Row>
+    </Box>
+  )
+}
+
+function ItemRow(props: { item: Item; showRepo?: boolean }) {
+  const { item, showRepo } = props
+  const open = read(selected) === item.url
+  const reason = needReason(item)
+  const where = showRepo ? `${shortRepo(item.repo)}#${item.number}` : `#${item.number}`
+  return (
+    <Stack gap="xs">
+      <List label={item.title}>
+        <ListItem
+          icon={item.kind === 'pr' ? 'branch' : 'info'}
+          title={item.title}
+          description={`${where} by ${item.author}${item.comments ? ` · ${plural(item.comments, 'comment')}` : ''}`}
+          current={open}
+          onPress={() => toggleItem(item)}
+        >
+          <ItemStatus item={item} reason={reason} />
+        </ListItem>
+      </List>
+      {open ? <ItemDetail item={item} /> : null}
+    </Stack>
+  )
+}
+
+function ItemGroup(props: { label: string; items: Item[] }) {
   if (!props.items.length) return null
   return (
     <Stack gap="xs">
       <Text size="xs" weight="semibold" muted>
         {props.label} · {props.items.length}
       </Text>
-      <List label={props.label}>
-        {props.items.map((item) => (
-          <ListItem
-            key={item.url}
-            icon={item.kind === 'pr' ? 'branch' : needsAttention(item) ? 'warning' : 'info'}
-            title={item.title}
-            description={`#${item.number} by ${item.author}${item.comments ? ` · ${plural(item.comments, 'comment')}` : ''}`}
-            onPress={() => shell.openExternal(item.url)}
-          >
-            <ItemStatus item={item} />
-          </ListItem>
-        ))}
-      </List>
+      {props.items.map((item) => (
+        <ItemRow key={item.url} item={item} />
+      ))}
     </Stack>
   )
 }
 
+// ── Repos ────────────────────────────────────────────────────────────────
+
 function RepoCard(props: { repo: Repo; open: boolean }) {
   const { repo, open } = props
   const [owner, name] = repo.name.split('/')
-  const attention = repo.prs.filter(needsAttention).length
+  const needs = needsYou([repo]).length
   return (
     <Box border={open ? 'accent' : true} radius="md" background="card">
       <List label={repo.name}>
@@ -169,19 +287,19 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
           title={name}
           description={owner}
           current={open}
-          onPress={() => toggle(repo.name)}
+          onPress={() => toggleRepo(repo.name)}
         >
           <Row gap="xs">
             {repo.prs.length ? <Badge tone="accent">{plural(repo.prs.length, 'PR')}</Badge> : null}
             {repo.issues.length ? <Badge>{plural(repo.issues.length, 'issue')}</Badge> : null}
-            {attention ? <Badge tone="danger">{`${attention} need attention`}</Badge> : null}
+            {needs ? <Badge tone="warning">{`${needs} need${needs === 1 ? 's' : ''} you`}</Badge> : null}
           </Row>
         </ListItem>
       </List>
       {open ? (
         <Box paddingX="sm" paddingY="sm" gap="md">
-          <ItemList label="Pull requests" items={repo.prs} />
-          <ItemList label="Issues" items={repo.issues} />
+          <ItemGroup label="Pull requests" items={repo.prs} />
+          <ItemGroup label="Issues" items={repo.issues} />
           <Row justify="between">
             <Button size="sm" variant="ghost" icon="remove" tooltip="Hide this repo here and in the status bar" onPress={() => setHidden(repo.name, true)}>
               Hide
@@ -196,6 +314,57 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
   )
 }
 
+function Stat(props: { value: number; label: string }) {
+  return (
+    <Box border radius="md" padding="sm" gap="xs" background="card">
+      <Heading level={2}>{String(props.value)}</Heading>
+      <Text size="xs" muted>
+        {props.label}
+      </Text>
+    </Box>
+  )
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────
+
+function Settings(props: { hiddenRepos: Repo[] }) {
+  return (
+    <Collapsible title="Settings" description="Agent, notifications and hidden repos">
+      <Stack gap="md">
+        <Select
+          label="Agent for “Work on this”"
+          value={read(agent)}
+          options={AGENTS}
+          onChange={(v) => set(agent, v as Agent)}
+        />
+        <Switch label="Notify me when something new needs me" checked={read(notify)} onChange={(v) => set(notify, v)} />
+        <Stack gap="xs">
+          <Text size="xs" weight="semibold" muted>
+            Hidden repos · {props.hiddenRepos.length}
+          </Text>
+          {props.hiddenRepos.length ? (
+            <List label="Hidden repos">
+              {props.hiddenRepos.map((repo) => (
+                <ListItem
+                  key={repo.name}
+                  icon="add"
+                  title={repo.name}
+                  description="Click to show again"
+                  onPress={() => setHidden(repo.name, false)}
+                />
+              ))}
+            </List>
+          ) : (
+            <Text size="xs" muted>
+              Expand a repo and press Hide to leave it out of totals and the status bar.
+            </Text>
+          )}
+        </Stack>
+      </Stack>
+    </Collapsible>
+  )
+}
+
 // ── Panel ────────────────────────────────────────────────────────────────
 
 export default function Panel() {
@@ -204,14 +373,14 @@ export default function Panel() {
   const failure = read(error)
   const q = read(filter).trim()
   const open = read(expanded)
-
   const hiddenNames = read(hidden)
-  const visible = data ? { ...data, repos: data.repos.filter((r) => !hiddenNames.includes(r.name)) } : null
+
+  const visible = data ? data.repos.filter((r) => !hiddenNames.includes(r.name)) : []
   const hiddenRepos = data ? data.repos.filter((r) => hiddenNames.includes(r.name)) : []
-  const repos = visible ? visible.repos.map((r) => matches(r, q)).filter((r): r is Repo => r !== null) : []
-  const prCount = visible ? visible.repos.reduce((n, r) => n + r.prs.length, 0) : 0
-  const issueCount = visible ? visible.repos.reduce((n, r) => n + r.issues.length, 0) : 0
-  const attention = visible ? visible.repos.reduce((n, r) => n + r.prs.filter(needsAttention).length, 0) : 0
+  const repos = visible.map((r) => matches(r, q)).filter((r): r is Repo => r !== null)
+  const needs = needsYou(visible)
+  const prCount = visible.reduce((n, r) => n + r.prs.length, 0)
+  const issueCount = visible.reduce((n, r) => n + r.issues.length, 0)
 
   return (
     <Stack gap="md">
@@ -231,8 +400,6 @@ export default function Panel() {
         <IconButton icon="refresh" label={busy ? 'Refreshing…' : 'Refresh'} variant="ghost" disabled={busy} onPress={refresh} />
       </Row>
 
-      <Select label="Show" labelHidden value={read(scope)} options={SCOPES} onChange={changeScope} />
-
       {failure ? (
         <Callout tone="danger" title="Couldn't reach GitHub" icon="error">
           <Stack gap="sm">
@@ -251,33 +418,51 @@ export default function Panel() {
 
       {!data && busy ? (
         <Stack gap="sm">
-          <Grid minItemWidth="xs" gap="sm">
-            <Skeleton shape="block" />
-            <Skeleton shape="block" />
-            <Skeleton shape="block" />
-          </Grid>
+          <Skeleton shape="block" />
           <Skeleton shape="text" lines={6} label="Loading from GitHub" />
         </Stack>
       ) : null}
 
       {data ? (
-        <Grid minItemWidth="xs" gap="sm">
-          <Stat value={prCount} label="Pull requests" />
+        needs.length ? (
+          <Box border="warning" radius="md" padding="sm" gap="sm">
+            <Row justify="between">
+              <Text weight="semibold">Needs you</Text>
+              <Badge tone="warning">{String(needs.length)}</Badge>
+            </Row>
+            {needs.map(({ item }) => (
+              <ItemRow key={item.url} item={item} showRepo />
+            ))}
+          </Box>
+        ) : (
+          <Callout tone="success" icon="check" title="Nothing needs you right now" />
+        )
+      ) : null}
+
+      {data ? (
+        <Grid columns={3} gap="sm">
+          <Stat value={prCount} label="PRs" />
           <Stat value={issueCount} label="Issues" />
-          <Stat value={visible!.repos.length} label="Repos" />
-          <Stat value={attention} label="Need attention" tone="danger" />
+          <Stat value={visible.length} label="Repos" />
         </Grid>
       ) : null}
 
-      {visible && visible.repos.length ? (
-        <Input label="Filter" labelHidden type="search" placeholder="Filter repos, titles or #number" value={read(filter)} onChange={(v) => set(filter, v)} />
+      {data ? (
+        <Row gap="xs">
+          <Box grow>
+            <Input label="Filter" labelHidden type="search" placeholder="Filter repos, titles, #123" value={read(filter)} onChange={(v) => set(filter, v)} />
+          </Box>
+          <Box width="45%">
+            <Select label="Show" labelHidden value={read(scope)} options={SCOPES} onChange={changeScope} />
+          </Box>
+        </Row>
       ) : null}
 
-      {visible && !visible.repos.length ? (
+      {data && !visible.length ? (
         <EmptyState icon="check" title="All clear" description="Nothing open matches this view." />
       ) : null}
 
-      {visible && visible.repos.length && !repos.length ? (
+      {visible.length && !repos.length ? (
         <EmptyState icon="search" title="No matches" description={`Nothing matches “${q}”.`}>
           <Button variant="ghost" onPress={() => set(filter, '')}>
             Clear filter
@@ -291,27 +476,13 @@ export default function Panel() {
         ))}
       </Stack>
 
-      {hiddenRepos.length ? (
-        <Collapsible title={`Hidden repos · ${hiddenRepos.length}`} description="Not counted in totals or the status bar">
-          <List label="Hidden repos">
-            {hiddenRepos.map((repo) => (
-              <ListItem
-                key={repo.name}
-                icon="add"
-                title={repo.name}
-                description={`${plural(repo.prs.length, 'PR')} · ${plural(repo.issues.length, 'issue')} · click to show again`}
-                onPress={() => setHidden(repo.name, false)}
-              />
-            ))}
-          </List>
-        </Collapsible>
-      ) : null}
-
       {data?.truncated ? (
         <Text size="xs" muted>
           Showing the 300 most recently updated items.
         </Text>
       ) : null}
+
+      {data ? <Settings hiddenRepos={hiddenRepos} /> : null}
     </Stack>
   )
 }
