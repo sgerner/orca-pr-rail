@@ -213,7 +213,7 @@ function ItemDetail(props: { item: Item }) {
           Open
         </Button>
         {workspaceId ? (
-          <Button size="sm" variant="solid" tone="success" icon="folder" onPress={() => plugin.request('workspace.show', { workspaceId })}>
+          <Button size="sm" variant="solid" tone="accent" icon="folder" onPress={() => plugin.request('workspace.show', { workspaceId })}>
             Go to workspace
           </Button>
         ) : (
