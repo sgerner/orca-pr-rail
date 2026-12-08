@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "pr-rail",
   "name": "PR Rail",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Open pull requests and issues for your GitHub account, grouped by repository.",
   "engines": {
     "orca": ">=1.4.274"

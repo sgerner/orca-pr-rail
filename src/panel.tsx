@@ -461,11 +461,14 @@ export default function Panel() {
 
       {data ? (
         needs.length ? (
-          <Box border="warning" radius="md" padding="sm" gap="sm">
-            <SectionHeader label="Needs you" count={needs.length} tone="warning" />
-            {needs.map(({ item }) => (
-              <ItemRow key={item.url} item={item} showRepo />
-            ))}
+          <Box border="warning" radius="md" padding="sm">
+            <Collapsible title={`Needs you (${needs.length})`} description="Click to show what needs your action">
+              <Box gap="sm" paddingY="sm">
+                {needs.map(({ item }) => (
+                  <ItemRow key={item.url} item={item} showRepo />
+                ))}
+              </Box>
+            </Collapsible>
           </Box>
         ) : (
           <Callout tone="success" icon="check" title="Nothing needs you right now" />
