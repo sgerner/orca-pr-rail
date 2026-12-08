@@ -2,6 +2,7 @@
 
 An [Orca](https://github.com/stablyai/orca) plugin that adds a **PR Rail** icon to the sidebar activity bar. Click it to see every open pull request and issue for your GitHub account, grouped by repository.
 
+- **Status bar:** live counts (`37 PRs · 4 issues`) at the bottom of the window, red when something needs attention, refreshed every 5 minutes. Click it to open the sidebar.
 - **At a glance:** totals for pull requests, issues, repos, and PRs that need attention (failing checks or changes requested).
 - **Per repo:** each row shows its PR and issue counts. Click a row to expand it and see each item's review state, CI status, labels, and last update. Click an item to open it on GitHub.
 - **Views:** everything involving you, created by you, assigned to you, or awaiting your review.
@@ -20,7 +21,7 @@ Built with Orca's native components, so it follows your theme in light and dark.
 orca plugin install https://github.com/sgerner/orca-pr-rail
 ```
 
-Orca shows the access the plugin asks for (a worker process and its own storage) and asks you to approve it.
+Orca shows the access the plugin asks for (a worker process, its own storage, and `workspace:write` so the status bar item can open the sidebar) and asks you to approve it.
 
 ## Develop
 
