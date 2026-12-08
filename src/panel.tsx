@@ -59,6 +59,9 @@ const filter = atom('filter', '')
 /** The one item whose details are open. */
 const selected = atom<string | null>('selected', null)
 const details = atom<Record<string, Detail | { error: string }>>({})
+/** Repo groups showing every item instead of the first few. */
+const showAll = atom<string[]>([])
+const PREVIEW = 5
 const starting = atom<string | null>(null)
 const startError = atom<{ url: string; message: string } | null>(null)
 
@@ -199,30 +202,25 @@ function ItemDetail(props: { item: Item }) {
       })
     if (detail.assignees.length) facts.push({ label: 'Assigned', value: detail.assignees.join(', ') })
     if (item.labels.length) facts.push({ label: 'Labels', value: item.labels.join(', ') })
+    if (item.comments) facts.push({ label: 'Comments', value: String(item.comments) })
   }
 
   return (
     <Box paddingX="sm" paddingY="sm" gap="sm" background="muted" radius="sm">
-      {!detail ? <Skeleton shape="text" lines={3} label="Loading details" /> : null}
-      {detail && 'error' in detail ? <Text size="xs" tone="danger">{detail.error}</Text> : null}
-      {facts.length ? <KeyValue items={facts} /> : null}
-      {detail && !('error' in detail) && detail.body ? (
-        <Collapsible title="Description">
-          <Markdown content={detail.body} />
-        </Collapsible>
-      ) : null}
       {failed?.url === item.url ? <Text size="xs" tone="danger">{failed.message}</Text> : null}
       <Row gap="xs" wrap>
-        <Button size="sm" variant="outline" icon="open-external" onPress={() => shell.openExternal(item.url)}>
+        <Button size="sm" variant="ghost" icon="open-external" onPress={() => shell.openExternal(item.url)}>
           Open
         </Button>
         {workspaceId ? (
-          <Button size="sm" icon="folder" onPress={() => plugin.request('workspace.show', { workspaceId })}>
+          <Button size="sm" variant="solid" tone="success" icon="folder" onPress={() => plugin.request('workspace.show', { workspaceId })}>
             Go to workspace
           </Button>
         ) : (
           <Button
             size="sm"
+            variant="solid"
+            tone="accent"
             icon="agent"
             disabled={!canStart || busy}
             tooltip={canStart ? `New worktree with ${agentName} on this ${item.kind === 'pr' ? 'PR' : 'issue'}` : 'Add this repo to Orca to use this'}
@@ -232,6 +230,14 @@ function ItemDetail(props: { item: Item }) {
           </Button>
         )}
       </Row>
+      {!detail ? <Skeleton shape="text" lines={3} label="Loading details" /> : null}
+      {detail && 'error' in detail ? <Text size="xs" tone="danger">{detail.error}</Text> : null}
+      {facts.length ? <KeyValue items={facts} /> : null}
+      {detail && !('error' in detail) && detail.body ? (
+        <Collapsible title="Description">
+          <Markdown content={detail.body} />
+        </Collapsible>
+      ) : null}
     </Box>
   )
 }
@@ -247,7 +253,7 @@ function ItemRow(props: { item: Item; showRepo?: boolean }) {
         <ListItem
           icon={item.kind === 'pr' ? 'branch' : 'info'}
           title={item.title}
-          description={`${where} by ${item.author}${item.comments ? ` · ${plural(item.comments, 'comment')}` : ''}`}
+          description={`${where} · ${item.author}`}
           current={open}
           onPress={() => toggleItem(item)}
         >
@@ -259,24 +265,31 @@ function ItemRow(props: { item: Item; showRepo?: boolean }) {
   )
 }
 
-function ItemGroup(props: { label: string; items: Item[] }) {
-  if (!props.items.length) return null
+function ItemGroup(props: { id: string; label: string; items: Item[] }) {
+  const { id, items } = props
+  if (!items.length) return null
+  const all = read(showAll).includes(id) || items.length <= PREVIEW + 1
   return (
     <Stack gap="xs">
-      <Text size="xs" weight="semibold" muted>
-        {props.label} · {props.items.length}
-      </Text>
-      {props.items.map((item) => (
+      <SectionHeader label={props.label} count={items.length} />
+      {(all ? items : items.slice(0, PREVIEW)).map((item) => (
         <ItemRow key={item.url} item={item} />
       ))}
+      {all ? null : (
+        <Row>
+          <Button size="sm" variant="ghost" icon="expand" onPress={() => update(showAll, (l) => [...l, id])}>
+            {`Show all ${items.length}`}
+          </Button>
+        </Row>
+      )}
     </Stack>
   )
 }
 
 // ── Repos ────────────────────────────────────────────────────────────────
 
-function RepoCard(props: { repo: Repo; open: boolean }) {
-  const { repo, open } = props
+function RepoCard(props: { repo: Repo; open: boolean; login: string }) {
+  const { repo, open, login } = props
   const [owner, name] = repo.name.split('/')
   const needs = needsYou([repo]).length
   return (
@@ -285,12 +298,12 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
         <ListItem
           icon={open ? 'collapse' : 'expand'}
           title={name}
-          description={owner}
+          description={owner === login ? undefined : owner}
           current={open}
           onPress={() => toggleRepo(repo.name)}
         >
           <Row gap="xs">
-            {repo.prs.length ? <Badge tone="accent">{plural(repo.prs.length, 'PR')}</Badge> : null}
+            {repo.prs.length ? <Badge tone="success">{plural(repo.prs.length, 'PR')}</Badge> : null}
             {repo.issues.length ? <Badge>{plural(repo.issues.length, 'issue')}</Badge> : null}
             {needs ? <Badge tone="warning">{`${needs} need${needs === 1 ? 's' : ''} you`}</Badge> : null}
           </Row>
@@ -298,8 +311,8 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
       </List>
       {open ? (
         <Box paddingX="sm" paddingY="sm" gap="md">
-          <ItemGroup label="Pull requests" items={repo.prs} />
-          <ItemGroup label="Issues" items={repo.issues} />
+          <ItemGroup id={`${repo.name}:prs`} label="Pull requests" items={repo.prs} />
+          <ItemGroup id={`${repo.name}:issues`} label="Issues" items={repo.issues} />
           <Row justify="between">
             <Button size="sm" variant="ghost" icon="remove" tooltip="Hide this repo here and in the status bar" onPress={() => setHidden(repo.name, true)}>
               Hide
@@ -314,14 +327,31 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
   )
 }
 
-function Stat(props: { value: number; label: string }) {
+type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+
+function Stat(props: { value: number; label: string; tone?: Tone }) {
+  const tone = props.tone && props.value ? props.tone : undefined
   return (
-    <Box border radius="md" padding="sm" gap="xs" background="card">
-      <Heading level={2}>{String(props.value)}</Heading>
+    <Box border={tone ?? true} radius="md" padding="sm" gap="none" background={tone ?? 'card'}>
+      <Heading level={2}>
+        <Text tone={tone}>{String(props.value)}</Text>
+      </Heading>
       <Text size="xs" muted>
         {props.label}
       </Text>
     </Box>
+  )
+}
+
+/** One look for every section title: label on the left, count on the right. */
+function SectionHeader(props: { label: string; count?: number; tone?: Tone }) {
+  return (
+    <Row justify="between" align="center">
+      <Text size="xs" weight="semibold" tone={props.tone} muted={!props.tone}>
+        {props.label.toUpperCase()}
+      </Text>
+      {props.count !== undefined ? <Badge tone={props.tone}>{String(props.count)}</Badge> : null}
+    </Row>
   )
 }
 
@@ -330,7 +360,7 @@ function Stat(props: { value: number; label: string }) {
 function Settings(props: { hiddenRepos: Repo[] }) {
   return (
     <Collapsible title="Settings" description="Agent, notifications and hidden repos">
-      <Stack gap="md">
+      <Box gap="md" paddingY="sm">
         <Select
           label="Agent for “Work on this”"
           value={read(agent)}
@@ -339,9 +369,7 @@ function Settings(props: { hiddenRepos: Repo[] }) {
         />
         <Switch label="Notify me when something new needs me" checked={read(notify)} onChange={(v) => set(notify, v)} />
         <Stack gap="xs">
-          <Text size="xs" weight="semibold" muted>
-            Hidden repos · {props.hiddenRepos.length}
-          </Text>
+          <SectionHeader label="Hidden repos" count={props.hiddenRepos.length} />
           {props.hiddenRepos.length ? (
             <List label="Hidden repos">
               {props.hiddenRepos.map((repo) => (
@@ -360,7 +388,7 @@ function Settings(props: { hiddenRepos: Repo[] }) {
             </Text>
           )}
         </Stack>
-      </Stack>
+      </Box>
     </Collapsible>
   )
 }
@@ -425,7 +453,7 @@ export default function Panel() {
 
       {data ? (
         <Grid columns={3} gap="sm">
-          <Stat value={prCount} label="PRs" />
+          <Stat value={prCount} label="PRs" tone="success" />
           <Stat value={issueCount} label="Issues" />
           <Stat value={visible.length} label="Repos" />
         </Grid>
@@ -434,10 +462,7 @@ export default function Panel() {
       {data ? (
         needs.length ? (
           <Box border="warning" radius="md" padding="sm" gap="sm">
-            <Row justify="between">
-              <Text weight="semibold">Needs you</Text>
-              <Badge tone="warning">{String(needs.length)}</Badge>
-            </Row>
+            <SectionHeader label="Needs you" count={needs.length} tone="warning" />
             {needs.map(({ item }) => (
               <ItemRow key={item.url} item={item} showRepo />
             ))}
@@ -467,8 +492,9 @@ export default function Panel() {
       ) : null}
 
       <Stack gap="sm">
+        {repos.length ? <SectionHeader label="Repositories" count={repos.length} /> : null}
         {repos.map((repo) => (
-          <RepoCard key={repo.name} repo={repo} open={q !== '' || open.includes(repo.name)} />
+          <RepoCard key={repo.name} repo={repo} login={data?.login ?? ''} open={q !== '' || open.includes(repo.name)} />
         ))}
       </Stack>
 
