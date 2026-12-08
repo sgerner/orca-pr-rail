@@ -184,10 +184,10 @@ function RepoCard(props: { repo: Repo; open: boolean }) {
           <ItemList label="Issues" items={repo.issues} />
           <Row justify="between">
             <Button size="sm" variant="ghost" icon="remove" tooltip="Hide this repo here and in the status bar" onPress={() => setHidden(repo.name, true)}>
-              Hide repo
+              Hide
             </Button>
-            <Button size="sm" variant="ghost" icon="open-external" onPress={() => shell.openExternal(repo.url)}>
-              Open on GitHub
+            <Button size="sm" variant="ghost" icon="open-external" tooltip="Open this repo on GitHub" onPress={() => shell.openExternal(repo.url)}>
+              Open
             </Button>
           </Row>
         </Box>
