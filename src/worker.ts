@@ -108,15 +108,60 @@ async function fetchSnapshot(scope: Scope): Promise<Snapshot> {
   return { login, scope, repos: sorted, fetchedAt: Date.now() - 1000, truncated }
 }
 
+const REFRESH_MS = 5 * 60 * 1000
+
+/** Mirrors the latest snapshot into the status bar item at the bottom of Orca's window. */
+async function showCounts(orca: OrcaWorkerApi, snap: Snapshot): Promise<void> {
+  const prs = snap.repos.reduce((n, r) => n + r.prs.length, 0)
+  const issues = snap.repos.reduce((n, r) => n + r.issues.length, 0)
+  const attention = snap.repos.reduce(
+    (n, r) => n + r.prs.filter((i) => i.checks === 'failure' || i.review === 'changes').length,
+    0
+  )
+  await orca.host.call('statusBar.update', {
+    id: 'counts',
+    text: `${prs} PRs · ${issues} issues`,
+    tone: attention ? 'danger' : 'neutral',
+    tooltip: attention
+      ? `PR Rail: ${attention} PR${attention === 1 ? '' : 's'} need attention. Click to open.`
+      : 'PR Rail: open pull requests and issues. Click to open.'
+  })
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
+  // The status bar item keeps this worker running, so poll for the default view.
+  const poll = async () => {
+    try {
+      const snap = await fetchSnapshot('involves')
+      await orca.storage.set('snapshot:involves', snap)
+      await showCounts(orca, snap)
+    } catch (e) {
+      orca.log(`PR Rail refresh failed: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+  void poll()
+  const timer = setInterval(poll, REFRESH_MS)
+  ;(globalThis as { prRailTimer?: unknown }).prRailTimer = timer
+
+  // Plugins can't pick which sidebar tab opens, so this opens the right sidebar,
+  // which remembers PR Rail as its tab once it has been used.
+  orca.commands.register('prRail.show', async () => {
+    await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
+  })
+
   orca.panels.handle('github.cached', async ({ scope }) => {
     const value = await orca.storage.get(`snapshot:${scope}`)
-    return (value as Snapshot | undefined) ?? null
+    return (value as unknown as Snapshot | undefined) ?? null
   })
 
   orca.panels.handle('github.fetch', async ({ scope }) => {
     const snapshot = await fetchSnapshot(scope)
     await orca.storage.set(`snapshot:${scope}`, snapshot)
+    if (scope === 'involves') await showCounts(orca, snapshot)
     return snapshot
   })
+}
+
+export function deactivate(): void {
+  clearInterval((globalThis as { prRailTimer?: ReturnType<typeof setInterval> }).prRailTimer)
 }

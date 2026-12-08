@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "pr-rail",
   "name": "PR Rail",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open pull requests and issues for your GitHub account, grouped by repository.",
   "engines": {
     "orca": ">=1.4.274"
@@ -22,11 +22,29 @@
         "entry": "src/panel.tsx",
         "ui": "components"
       }
+    ],
+    "commands": [
+      {
+        "id": "prRail.show",
+        "title": "PR Rail: Show pull requests and issues"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "counts",
+        "text": "PRs",
+        "icon": "branch",
+        "tooltip": "PR Rail: open pull requests and issues",
+        "command": "prRail.show"
+      }
     ]
   },
   "capabilities": [
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:write"
     }
   ]
 }
