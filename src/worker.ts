@@ -91,50 +91,57 @@ function review(decision: string | null): Item['review'] {
 }
 
 async function fetchSnapshot(scope: Scope): Promise<Snapshot> {
-  const q = `is:open archived:false ${scope}:@me sort:updated-desc`
+  // involves:@me misses PRs others (bots included) open in your own repos,
+  // so the default view also searches every repo you own, deduped by URL.
+  const quals = scope === 'involves' ? ['involves:@me', 'user:@me'] : [`${scope}:@me`]
+  const seen = new Set<string>()
   const reviewUrls = new Set<string>(
     (await graphql(REVIEW_QUERY)).search.nodes.map((n: { url?: string }) => n.url).filter(Boolean)
   )
   const repos = new Map<string, Repo>()
   let login = ''
-  let after: string | null = null
   let truncated = false
 
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const data = await graphql(QUERY, after ? { q, after } : { q })
-    login = data.viewer.login
-    for (const node of data.search.nodes) {
-      if (!node?.repository) continue
-      const isPr = node.__typename === 'PullRequest'
-      const author = node.author?.login ?? 'ghost'
-      const item: Item = {
-        kind: isPr ? 'pr' : 'issue',
-        repo: node.repository.nameWithOwner,
-        number: node.number,
-        title: node.title,
-        url: node.url,
-        author,
-        mine: author === login,
-        updatedAt: Date.parse(node.updatedAt),
-        comments: node.comments.totalCount,
-        labels: node.labels.nodes.map((l: { name: string }) => l.name)
+  for (const qual of quals) {
+    const q = `is:open archived:false ${qual} sort:updated-desc`
+    let after: string | null = null
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const data = await graphql(QUERY, after ? { q, after } : { q })
+      login = data.viewer.login
+      for (const node of data.search.nodes) {
+        if (!node?.repository || seen.has(node.url)) continue
+        seen.add(node.url)
+        const isPr = node.__typename === 'PullRequest'
+        const author = node.author?.login ?? 'ghost'
+        const item: Item = {
+          kind: isPr ? 'pr' : 'issue',
+          repo: node.repository.nameWithOwner,
+          number: node.number,
+          title: node.title,
+          url: node.url,
+          author,
+          mine: author === login,
+          updatedAt: Date.parse(node.updatedAt),
+          comments: node.comments.totalCount,
+          labels: node.labels.nodes.map((l: { name: string }) => l.name)
+        }
+        if (isPr) {
+          item.draft = node.isDraft
+          item.review = review(node.reviewDecision)
+          item.checks = checks(node.commits.nodes[0]?.commit.statusCheckRollup?.state)
+          item.conflict = node.mergeable === 'CONFLICTING'
+          item.branch = node.headRefName
+          item.reviewRequested = reviewUrls.has(node.url)
+        }
+        let repo = repos.get(item.repo)
+        if (!repo) repos.set(item.repo, (repo = { name: item.repo, url: node.repository.url, prs: [], issues: [] }))
+        ;(isPr ? repo.prs : repo.issues).push(item)
       }
-      if (isPr) {
-        item.draft = node.isDraft
-        item.review = review(node.reviewDecision)
-        item.checks = checks(node.commits.nodes[0]?.commit.statusCheckRollup?.state)
-        item.conflict = node.mergeable === 'CONFLICTING'
-        item.branch = node.headRefName
-        item.reviewRequested = reviewUrls.has(node.url)
-      }
-      let repo = repos.get(item.repo)
-      if (!repo) repos.set(item.repo, (repo = { name: item.repo, url: node.repository.url, prs: [], issues: [] }))
-      ;(isPr ? repo.prs : repo.issues).push(item)
+      const info = data.search.pageInfo
+      if (!info.hasNextPage) break
+      after = info.endCursor
+      if (page === MAX_PAGES - 1) truncated = true
     }
-    const info = data.search.pageInfo
-    if (!info.hasNextPage) break
-    after = info.endCursor
-    truncated = page === MAX_PAGES - 1
   }
 
   // Busiest repos first, then most recently touched.
